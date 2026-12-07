@@ -625,12 +625,12 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
     return Starlette(
         routes=routes,
         middleware=[
+            Middleware(_PNAMiddleware),
             Middleware(
                 CORSMiddleware,
                 allow_origins=["*"],
                 allow_methods=["*"],
                 allow_headers=["*"],
             ),
-            Middleware(_PNAMiddleware),
         ],
     )
