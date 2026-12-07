@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import factoryFloor from './assets/factory-floor.png'
-import { api, type AnalyticsSummary, type Incident, type SettingsData, type SystemState } from './api'
+import {
+  api,
+  getApiBase,
+  resolveApiUrl,
+  setApiBase,
+  type AnalyticsSummary,
+  type Incident,
+  type SettingsData,
+  type SystemState,
+} from './api'
 
 type Screen =
   | 'live'
@@ -342,13 +351,57 @@ function CameraView({
   onSwitchVideo: () => void
 }) {
   const running = Boolean(state?.running)
+  const backendConnected = Boolean(state?.backend_connected)
   const camErr = state?.camera_error
-  const deviceLabel = state?.device ? state.device.toUpperCase() : 'MPS'
+  const deviceLabel = state?.device ? state.device.toUpperCase() : 'BROWSER'
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const [browserCamErr, setBrowserCamErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!running || backendConnected) {
+      setBrowserCamErr(null)
+      return
+    }
+    let stream: MediaStream | null = null
+    let cancelled = false
+    navigator.mediaDevices
+      ?.getUserMedia({ video: true, audio: false })
+      .then((s) => {
+        if (cancelled) {
+          s.getTracks().forEach((t) => t.stop())
+          return
+        }
+        stream = s
+        if (videoRef.current) videoRef.current.srcObject = s
+        setBrowserCamErr(null)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBrowserCamErr(err?.message || 'Browser camera permission denied or unavailable')
+        }
+      })
+    return () => {
+      cancelled = true
+      if (stream) stream.getTracks().forEach((t) => t.stop())
+    }
+  }, [running, backendConnected])
+
+  const effectiveErr = backendConnected ? camErr : browserCamErr
 
   return (
     <div className="camera-view">
-      {running && !camErr ? (
-        <img src="/api/stream" alt="Live safety stream" />
+      {running && !effectiveErr ? (
+        backendConnected ? (
+          <img src={resolveApiUrl('/api/stream')} alt="Live safety stream" />
+        ) : (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        )
       ) : (
         <img src={factoryFloor} alt="Factory preview" />
       )}
@@ -356,14 +409,18 @@ function CameraView({
       <div className="cam-title">
         <i /> {running ? 'LIVE' : 'STANDBY'}{' '}
         <span>
-          {state?.source === 'video' ? 'VIDEO FILE' : `CAM ${state?.webcam_index ?? 0}`} ·{' '}
-          {state?.zone_name ?? 'Assembly Floor'}
+          {backendConnected
+            ? state?.source === 'video'
+              ? 'VIDEO FILE'
+              : `CAM ${state?.webcam_index ?? 0}`
+            : 'BROWSER WEBCAM'}{' '}
+          · {state?.zone_name ?? 'Assembly Floor'}
         </span>
       </div>
       <div className="device">
-        <i className={running && !camErr ? 'online' : 'offline'} />
+        <i className={running && !effectiveErr ? 'online' : 'offline'} />
         {state?.fps ? `${state.fps.toFixed(1)} FPS` : '0.0 FPS'} · {deviceLabel}
-        {running && state ? ` · PPE ${state.ppe_ms.toFixed(0)}ms` : ''}
+        {running && backendConnected && state ? ` · PPE ${state.ppe_ms.toFixed(0)}ms` : ''}
       </div>
 
       {!running && (
@@ -381,7 +438,9 @@ function CameraView({
         >
           <strong style={{ fontSize: 16 }}>Live Detection Standby</strong>
           <small style={{ color: '#9aa6b8', fontSize: 12 }}>
-            Start webcam or video file inference to stream real-time PPE &amp; fire/smoke detections.
+            {backendConnected
+              ? 'Start webcam or video file inference to stream real-time PPE & fire/smoke detections.'
+              : 'No local Edge AI server connected — clicking Start opens your browser webcam in standalone mode.'}
           </small>
           <Button icon="monitor" onClick={onStart}>
             Start Live Feed
@@ -389,7 +448,7 @@ function CameraView({
         </div>
       )}
 
-      {running && camErr && (
+      {running && effectiveErr && (
         <div
           style={{
             position: 'absolute',
@@ -407,14 +466,16 @@ function CameraView({
           <Badge tone="critical" icon="alert">
             Camera Unavailable
           </Badge>
-          <strong style={{ fontSize: 14, maxWidth: 480 }}>{camErr}</strong>
+          <strong style={{ fontSize: 14, maxWidth: 480 }}>{effectiveErr}</strong>
           <small style={{ color: '#9aa6b8', fontSize: 11, maxWidth: 460 }}>
-            On macOS, open <b>System Settings &gt; Privacy &amp; Security &gt; Camera</b> and allow
-            access for your terminal/IDE, or switch to a local video file.
+            Allow camera access in your browser/macOS settings, or switch to video file mode when
+            running the local Edge server.
           </small>
-          <Button icon="camera" onClick={onSwitchVideo}>
-            Switch to Video File Mode
-          </Button>
+          {backendConnected && (
+            <Button icon="camera" onClick={onSwitchVideo}>
+              Switch to Video File Mode
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -862,10 +923,9 @@ function Incidents({
         eyebrow="SAFETY RECORD"
         actions={
           <>
-            <a className="button secondary" href="/api/incidents/export" download>
-              <Icon name="download" size={15} />
-              <span>Export CSV</span>
-            </a>
+            <Button variant="secondary" icon="download" onClick={() => api.downloadCsv()}>
+              Export CSV
+            </Button>
             <Button icon="plus" onClick={onTestAlert}>
               Test alert
             </Button>
@@ -1148,10 +1208,9 @@ function Analytics({
         title="Analytics"
         eyebrow="COMPLIANCE INTELLIGENCE"
         actions={
-          <a className="button" href="/api/incidents/export" download>
-            <Icon name="download" size={15} />
-            <span>Export CSV report</span>
-          </a>
+          <Button icon="download" onClick={() => api.downloadCsv()}>
+            Export CSV report
+          </Button>
         }
       />
       <div className="kpis">
@@ -1521,12 +1580,15 @@ function Settings({
   settings,
   state,
   onUpdate,
+  onReconnect,
 }: {
   settings: SettingsData | null
   state: SystemState | null
   onUpdate: (patch: Partial<SettingsData>) => void
+  onReconnect: () => void
 }) {
   const [siteName, setSiteName] = useState(settings?.site_name ?? 'Plant 1 — Main Floor')
+  const [edgeUrl, setEdgeUrl] = useState(getApiBase())
   useEffect(() => {
     if (settings?.site_name) setSiteName(settings.site_name)
   }, [settings?.site_name])
@@ -1536,24 +1598,59 @@ function Settings({
       <Header title="Settings" eyebrow="WORKSPACE" />
       <div className="settings-grid">
         <Card>
-          <strong>Plant information</strong>
+          <strong>Plant &amp; Edge Server</strong>
           <label>
             Site name
             <input value={siteName} onChange={(e) => setSiteName(e.target.value)} />
           </label>
-          <div style={{ marginTop: 12 }}>
-            <Button onClick={() => onUpdate({ site_name: siteName })}>Save changes</Button>
+          <div style={{ marginTop: 12, marginBottom: 16 }}>
+            <Button onClick={() => onUpdate({ site_name: siteName })}>Save site name</Button>
+          </div>
+          <label>
+            Edge AI Backend URL (optional — e.g. http://localhost:8000 or tunnel URL)
+            <input
+              placeholder="Leave blank for same-origin or standalone browser demo"
+              value={edgeUrl}
+              onChange={(e) => setEdgeUrl(e.target.value)}
+            />
+          </label>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setApiBase(edgeUrl)
+                onReconnect()
+              }}
+            >
+              Connect Edge Server
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setEdgeUrl('')
+                setApiBase('')
+                onReconnect()
+              }}
+            >
+              Use Standalone
+            </Button>
           </div>
         </Card>
         <Card>
           <strong>Edge AI device</strong>
           <div className="edge">
-            <i className="online" />
+            <i className={state?.backend_connected ? 'online' : 'offline'} />
             <span>
               <b>SafeSight Local Runtime</b>
-              <small>Device: {state?.device?.toUpperCase() ?? 'MPS'}</small>
+              <small>
+                {state?.backend_connected
+                  ? `Connected · Device: ${state?.device?.toUpperCase() ?? 'MPS'}`
+                  : 'Standalone Browser Demo (Edge server not connected)'}
+              </small>
             </span>
-            <Badge tone="success">Healthy</Badge>
+            <Badge tone={state?.backend_connected ? 'success' : 'warning'}>
+              {state?.backend_connected ? 'Connected' : 'Browser Mode'}
+            </Badge>
           </div>
           <div className="detail-list">
             <div>
@@ -1900,7 +1997,15 @@ export default function App() {
     ) : screen === 'system' ? (
       <System />
     ) : (
-      <Settings settings={settings} state={state} onUpdate={handleUpdateSettings} />
+      <Settings
+        settings={settings}
+        state={state}
+        onUpdate={handleUpdateSettings}
+        onReconnect={() => {
+          refreshAll()
+          loadSettings()
+        }}
+      />
     )
 
   return (
