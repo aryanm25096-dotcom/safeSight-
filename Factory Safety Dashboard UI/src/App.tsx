@@ -354,8 +354,14 @@ function CameraView({
 }) {
   const running = Boolean(state?.running)
   const backendConnected = Boolean(state?.backend_connected)
-  const useRemoteFramePush = backendConnected && Boolean(getApiBase()) && (state?.source ?? 'webcam') === 'webcam'
+  const useRemoteFramePush =
+    backendConnected && Boolean(getApiBase()) && (state?.source ?? 'webcam') === 'webcam'
   const useBrowserCam = !backendConnected || useRemoteFramePush
+  const remotePushRef = useRef(useRemoteFramePush)
+  remotePushRef.current = useRemoteFramePush
+  const onStateUpdateRef = useRef(onStateUpdate)
+  onStateUpdateRef.current = onStateUpdate
+
   const camErr = state?.camera_error
   const deviceLabel = state?.device ? state.device.toUpperCase() : 'BROWSER'
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -375,14 +381,20 @@ function CameraView({
     let smoothFps = 0
 
     const pushLoop = async () => {
-      if (cancelled || !useRemoteFramePush) return
+      if (cancelled) return
+      if (!remotePushRef.current) {
+        loopTimer = window.setTimeout(pushLoop, 150)
+        return
+      }
       const vid = videoRef.current
       const overlay = overlayRef.current
       if (vid && overlay && vid.readyState >= 2 && vid.videoWidth > 0) {
         const targetW = 640
         const targetH = Math.max(1, Math.round((vid.videoHeight / vid.videoWidth) * targetW))
-        offscreen.width = targetW
-        offscreen.height = targetH
+        if (offscreen.width !== targetW || offscreen.height !== targetH) {
+          offscreen.width = targetW
+          offscreen.height = targetH
+        }
         const octx = offscreen.getContext('2d')
         if (octx) {
           octx.save()
@@ -401,9 +413,11 @@ function CameraView({
               smoothFps = smoothFps > 0 ? smoothFps * 0.75 + (1 / dt) * 0.25 : 1 / dt
               const res = await api.detectFrame(blob, smoothFps)
               if (!cancelled) {
-                onStateUpdate(res.state)
-                overlay.width = targetW
-                overlay.height = targetH
+                onStateUpdateRef.current(res.state)
+                if (overlay.width !== targetW || overlay.height !== targetH) {
+                  overlay.width = targetW
+                  overlay.height = targetH
+                }
                 const ctx = overlay.getContext('2d')
                 if (ctx) {
                   ctx.clearRect(0, 0, targetW, targetH)
@@ -476,7 +490,7 @@ function CameraView({
         stream = s
         if (videoRef.current) videoRef.current.srcObject = s
         setBrowserCamErr(null)
-        if (useRemoteFramePush) pushLoop()
+        pushLoop()
       })
       .catch((err) => {
         if (!cancelled) {
@@ -488,7 +502,7 @@ function CameraView({
       if (loopTimer !== null) clearTimeout(loopTimer)
       if (stream) stream.getTracks().forEach((t) => t.stop())
     }
-  }, [running, useBrowserCam, useRemoteFramePush, onStateUpdate])
+  }, [running, useBrowserCam])
 
   const effectiveErr = useBrowserCam ? browserCamErr : camErr
 
