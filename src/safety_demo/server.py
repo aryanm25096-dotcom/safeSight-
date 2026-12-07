@@ -87,6 +87,7 @@ class SafetyRuntime:
 
         self.site_name: str = "Plant 1 — Main Floor"
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self._capture: LatestFrameCapture | None = None
         self._worker: threading.Thread | None = None
         self._running: bool = False
@@ -219,6 +220,84 @@ class SafetyRuntime:
             if self._frame_seq != last_seq and self._latest_jpeg is not None:
                 return self._frame_seq, self._latest_jpeg
             return self._frame_seq, None
+
+    def process_external_frame(self, frame: np.ndarray, fps: float = 0.0) -> dict[str, Any]:
+        """Run pipeline on a single uploaded frame (for browser-webcam -> cloud backend)."""
+        with self._infer_lock:
+            out = self.pipeline.process_frame(frame, fps=fps)
+
+        if out.eval_result.fire_detections:
+            live_status = "fire"
+        elif any(not w.is_compliant for w in out.eval_result.workers):
+            live_status = "ppe"
+        else:
+            live_status = "clear"
+
+        with self._lock:
+            self._state.update(
+                {
+                    "status": live_status,
+                    "fps": round(fps, 1) if fps > 0 else self._state["fps"],
+                    "ppe_ms": round(self.detector.last_ppe_ms, 1),
+                    "fire_ms": round(self.detector.last_fire_ms, 1),
+                    "fire_cached": self.detector.last_fire_cached,
+                    "workers_in_view": len(out.eval_result.workers),
+                    "total_workers_seen": out.eval_result.total_workers_seen,
+                    "compliance_pct": out.eval_result.compliance_pct,
+                    "camera_error": None,
+                }
+            )
+
+        raw_list = (
+            [
+                {
+                    "bbox": list(d.bbox),
+                    "label": d.label,
+                    "raw_label": d.raw_label,
+                    "confidence": round(d.confidence, 3),
+                    "model_source": d.model_source,
+                }
+                for d in getattr(self.detector, "last_raw_detections", [])
+            ]
+            if self.pipeline.debug_overlay
+            else []
+        )
+
+        return {
+            "frame_size": [int(frame.shape[1]), int(frame.shape[0])],
+            "workers": [
+                {
+                    "track_id": w.track_id,
+                    "bbox": list(w.bbox),
+                    "has_helmet": w.has_helmet,
+                    "has_vest": w.has_vest,
+                    "missing_helmet": w.missing_helmet,
+                    "missing_vest": w.missing_vest,
+                    "is_compliant": w.is_compliant,
+                    "confidence": round(w.confidence, 3),
+                }
+                for w in out.eval_result.workers
+            ],
+            "fire_detections": [
+                {
+                    "bbox": list(f.bbox),
+                    "label": f.label,
+                    "confidence": round(f.confidence, 3),
+                }
+                for f in out.eval_result.fire_detections
+            ],
+            "raw_detections": raw_list,
+            "saved_events": [
+                {
+                    "id": row_id,
+                    "type": ev.incident_type,
+                    "confidence": ev.confidence,
+                    "timestamp": ev.timestamp,
+                }
+                for row_id, ev, _ in out.saved_events
+            ],
+            "state": self.get_state(),
+        }
 
     def get_state(self) -> dict[str, Any]:
         by_status = self.store.counts_by_status()
@@ -453,6 +532,35 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
     async def api_analytics(_: Request) -> JSONResponse:
         return JSONResponse(runtime.store.analytics_summary())
 
+    async def api_detect_frame(request: Request) -> JSONResponse:
+        content_type = request.headers.get("content-type", "")
+        raw_bytes = b""
+        fps = 0.0
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            upload = form.get("file")
+            if upload is not None and hasattr(upload, "read"):
+                raw_bytes = await upload.read()
+            fps_val = form.get("fps")
+            if fps_val is not None:
+                try:
+                    fps = float(fps_val)
+                except ValueError:
+                    fps = 0.0
+        else:
+            raw_bytes = await request.body()
+
+        if not raw_bytes:
+            return JSONResponse({"error": "Empty frame"}, status_code=400)
+
+        arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if frame is None:
+            return JSONResponse({"error": "Invalid image"}, status_code=400)
+
+        result = await asyncio.to_thread(runtime.process_external_frame, frame, fps)
+        return JSONResponse(result)
+
     async def serve_snapshot(request: Request) -> Response:
         filename = Path(request.path_params["filename"]).name
         path = runtime.store.snapshots_dir / filename
@@ -479,6 +587,7 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
         Route("/api/incidents/{incident_id:int}/false-alarm", api_false_alarm, methods=["POST"]),
         Route("/api/incidents/{incident_id:int}/note", api_note_incident, methods=["POST"]),
         Route("/api/analytics", api_analytics, methods=["GET"]),
+        Route("/api/detect-frame", api_detect_frame, methods=["POST"]),
         Route("/snapshots/{filename:str}", serve_snapshot, methods=["GET"]),
     ]
 

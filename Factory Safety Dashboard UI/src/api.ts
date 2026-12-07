@@ -69,6 +69,39 @@ export interface AnalyticsSummary {
   by_hour: Record<string, number>;
 }
 
+export interface DetectFrameResponse {
+  frame_size: [number, number];
+  workers: Array<{
+    track_id: number;
+    bbox: [number, number, number, number];
+    has_helmet: boolean;
+    has_vest: boolean;
+    missing_helmet: boolean;
+    missing_vest: boolean;
+    is_compliant: boolean;
+    confidence: number;
+  }>;
+  fire_detections: Array<{
+    bbox: [number, number, number, number];
+    label: string;
+    confidence: number;
+  }>;
+  raw_detections: Array<{
+    bbox: [number, number, number, number];
+    label: string;
+    raw_label: string;
+    confidence: number;
+    model_source: string;
+  }>;
+  saved_events: Array<{
+    id: number;
+    type: string;
+    confidence: number;
+    timestamp: string;
+  }>;
+  state: SystemState;
+}
+
 const API_BASE_KEY = 'safesight_api_base';
 const LOCAL_INCIDENTS_KEY = 'safesight_local_incidents';
 const LOCAL_SETTINGS_KEY = 'safesight_local_settings';
@@ -456,6 +489,20 @@ export const api = {
       const { by_type, by_status, by_zone, by_hour } = computeLocalCounts(list);
       return { total: list.length, by_type, by_status, by_zone, by_hour };
     }
+  },
+
+  detectFrame: async (blob: Blob, fps: number): Promise<DetectFrameResponse> => {
+    const fd = new FormData();
+    fd.append('file', blob, 'frame.jpg');
+    fd.append('fps', String(fps));
+    const res = await fetch(resolveApiUrl('/api/detect-frame'), {
+      method: 'POST',
+      body: fd,
+    });
+    if (!res.ok) {
+      throw new Error(`API ${res.status}`);
+    }
+    return res.json() as Promise<DetectFrameResponse>;
   },
 
   downloadCsv: async (): Promise<void> => {

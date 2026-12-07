@@ -1,0 +1,12 @@
+.venv/
+.git/
+__pycache__/
+*.pyc
+.env
+data/
+snapshots/
+*.db
+.DS_Store
+Factory Safety Dashboard UI/node_modules/
+Factory Safety Dashboard UI/dist/
+Factory Safety Dashboard UI/.figma/

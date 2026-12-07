@@ -345,27 +345,129 @@ function CameraView({
   state,
   onStart,
   onSwitchVideo,
+  onStateUpdate,
 }: {
   state: SystemState | null
   onStart: () => void
   onSwitchVideo: () => void
+  onStateUpdate: (st: SystemState) => void
 }) {
   const running = Boolean(state?.running)
   const backendConnected = Boolean(state?.backend_connected)
+  const useRemoteFramePush = backendConnected && Boolean(getApiBase()) && (state?.source ?? 'webcam') === 'webcam'
+  const useBrowserCam = !backendConnected || useRemoteFramePush
   const camErr = state?.camera_error
   const deviceLabel = state?.device ? state.device.toUpperCase() : 'BROWSER'
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const [browserCamErr, setBrowserCamErr] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!running || backendConnected) {
+    if (!running || !useBrowserCam) {
       setBrowserCamErr(null)
       return
     }
     let stream: MediaStream | null = null
     let cancelled = false
+    let loopTimer: number | null = null
+    const offscreen = document.createElement('canvas')
+    let lastT = performance.now()
+    let smoothFps = 0
+
+    const pushLoop = async () => {
+      if (cancelled || !useRemoteFramePush) return
+      const vid = videoRef.current
+      const overlay = overlayRef.current
+      if (vid && overlay && vid.readyState >= 2 && vid.videoWidth > 0) {
+        const targetW = 640
+        const targetH = Math.max(1, Math.round((vid.videoHeight / vid.videoWidth) * targetW))
+        offscreen.width = targetW
+        offscreen.height = targetH
+        const octx = offscreen.getContext('2d')
+        if (octx) {
+          octx.save()
+          octx.translate(targetW, 0)
+          octx.scale(-1, 1)
+          octx.drawImage(vid, 0, 0, targetW, targetH)
+          octx.restore()
+          const blob = await new Promise<Blob | null>((resolve) =>
+            offscreen.toBlob(resolve, 'image/jpeg', 0.78)
+          )
+          if (blob && !cancelled) {
+            try {
+              const nowT = performance.now()
+              const dt = Math.max(0.01, (nowT - lastT) / 1000)
+              lastT = nowT
+              smoothFps = smoothFps > 0 ? smoothFps * 0.75 + (1 / dt) * 0.25 : 1 / dt
+              const res = await api.detectFrame(blob, smoothFps)
+              if (!cancelled) {
+                onStateUpdate(res.state)
+                overlay.width = targetW
+                overlay.height = targetH
+                const ctx = overlay.getContext('2d')
+                if (ctx) {
+                  ctx.clearRect(0, 0, targetW, targetH)
+                  ctx.font = 'bold 13px Inter, sans-serif'
+                  for (const d of res.raw_detections || []) {
+                    const [x1, y1, x2, y2] = d.bbox
+                    ctx.strokeStyle = d.model_source === 'fire' ? '#ff00ff' : '#00ffff'
+                    ctx.lineWidth = 1.5
+                    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+                    ctx.fillStyle = ctx.strokeStyle
+                    ctx.fillText(
+                      `[${d.model_source.toUpperCase()}] ${d.raw_label} ${d.confidence.toFixed(2)}`,
+                      x1,
+                      Math.min(targetH - 4, y2 + 14)
+                    )
+                  }
+                  for (const w of res.workers) {
+                    const [x1, y1, x2, y2] = w.bbox
+                    const color = w.is_compliant ? '#22c55e' : '#ef4444'
+                    const missing = [
+                      w.missing_helmet ? 'NO HELMET' : '',
+                      w.missing_vest ? 'NO VEST' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' + ')
+                    const label = `ID ${w.track_id >= 0 ? w.track_id : '?'} | ${
+                      w.is_compliant ? 'COMPLIANT' : missing
+                    }`
+                    ctx.strokeStyle = color
+                    ctx.lineWidth = 2.5
+                    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+                    const tw = ctx.measureText(label).width + 10
+                    ctx.fillStyle = color
+                    ctx.fillRect(x1, Math.max(0, y1 - 22), tw, 22)
+                    ctx.fillStyle = '#ffffff'
+                    ctx.fillText(label, x1 + 5, Math.max(15, y1 - 6))
+                  }
+                  for (const f of res.fire_detections) {
+                    const [x1, y1, x2, y2] = f.bbox
+                    ctx.strokeStyle = '#ef4444'
+                    ctx.lineWidth = 3
+                    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+                    ctx.fillStyle = '#ef4444'
+                    ctx.fillText(
+                      `${f.label.toUpperCase()} ${f.confidence.toFixed(2)}`,
+                      x1,
+                      Math.max(16, y1 - 6)
+                    )
+                  }
+                }
+              }
+            } catch {
+              // ignore transient frame errors
+            }
+          }
+        }
+      }
+      if (!cancelled) {
+        loopTimer = window.setTimeout(pushLoop, 30)
+      }
+    }
+
     navigator.mediaDevices
-      ?.getUserMedia({ video: true, audio: false })
+      ?.getUserMedia({ video: { width: { ideal: 960 } }, audio: false })
       .then((s) => {
         if (cancelled) {
           s.getTracks().forEach((t) => t.stop())
@@ -374,6 +476,7 @@ function CameraView({
         stream = s
         if (videoRef.current) videoRef.current.srcObject = s
         setBrowserCamErr(null)
+        if (useRemoteFramePush) pushLoop()
       })
       .catch((err) => {
         if (!cancelled) {
@@ -382,25 +485,41 @@ function CameraView({
       })
     return () => {
       cancelled = true
+      if (loopTimer !== null) clearTimeout(loopTimer)
       if (stream) stream.getTracks().forEach((t) => t.stop())
     }
-  }, [running, backendConnected])
+  }, [running, useBrowserCam, useRemoteFramePush, onStateUpdate])
 
-  const effectiveErr = backendConnected ? camErr : browserCamErr
+  const effectiveErr = useBrowserCam ? browserCamErr : camErr
 
   return (
     <div className="camera-view">
       {running && !effectiveErr ? (
-        backendConnected ? (
+        !useBrowserCam ? (
           <img src={resolveApiUrl('/api/stream')} alt="Live safety stream" />
         ) : (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}
-          />
+          <>
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}
+            />
+            {useRemoteFramePush && (
+              <canvas
+                ref={overlayRef}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  pointerEvents: 'none',
+                }}
+              />
+            )}
+          </>
         )
       ) : (
         <img src={factoryFloor} alt="Factory preview" />
@@ -717,6 +836,7 @@ function Live({
   onStart,
   onStop,
   onSwitchSource,
+  onStateUpdate,
   onTestAlert,
   onResetIncidents,
   onUpdateSettings,
@@ -731,6 +851,7 @@ function Live({
   onStart: () => void
   onStop: () => void
   onSwitchSource: (src: 'webcam' | 'video') => void
+  onStateUpdate: (st: SystemState) => void
   onTestAlert: () => void
   onResetIncidents: () => void
   onUpdateSettings: (patch: Partial<SettingsData>) => void
@@ -849,6 +970,7 @@ function Live({
             state={state}
             onStart={onStart}
             onSwitchVideo={() => onSwitchSource('video')}
+            onStateUpdate={onStateUpdate}
           />
           <div className="cam-strip">
             <button
@@ -1952,6 +2074,7 @@ export default function App() {
         onStart={handleStart}
         onStop={handleStop}
         onSwitchSource={handleSwitchSource}
+        onStateUpdate={setState}
         onTestAlert={handleTestAlert}
         onResetIncidents={handleResetIncidents}
         onUpdateSettings={handleUpdateSettings}
