@@ -108,6 +108,17 @@ const LOCAL_INCIDENTS_KEY = 'safesight_local_incidents';
 const LOCAL_SETTINGS_KEY = 'safesight_local_settings';
 
 export function getApiBase(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('backend');
+    if (fromQuery) {
+      const clean = fromQuery.trim().replace(/\/+$/, '');
+      localStorage.setItem(API_BASE_KEY, clean);
+      return clean;
+    }
+  } catch {
+    // ignore
+  }
   return (localStorage.getItem(API_BASE_KEY) || '').replace(/\/+$/, '');
 }
 
