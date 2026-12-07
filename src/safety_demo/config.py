@@ -10,7 +10,8 @@ from typing import Literal
 import yaml
 from dotenv import load_dotenv
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PKG_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = _PKG_ROOT if (_PKG_ROOT / "config.yaml").exists() else Path.cwd()
 
 
 DEFAULT_CLASS_THRESHOLDS: dict[str, float] = {
