@@ -355,7 +355,9 @@ function CameraView({
   const running = Boolean(state?.running)
   const backendConnected = Boolean(state?.backend_connected)
   const useRemoteFramePush =
-    backendConnected && Boolean(getApiBase()) && (state?.source ?? 'webcam') === 'webcam'
+    backendConnected &&
+    (Boolean(getApiBase()) || Boolean(state?.in_docker)) &&
+    (state?.source ?? 'webcam') === 'webcam'
   const useBrowserCam = !backendConnected || useRemoteFramePush
   const remotePushRef = useRef(useRemoteFramePush)
   remotePushRef.current = useRemoteFramePush

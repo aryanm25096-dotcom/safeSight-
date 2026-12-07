@@ -21,6 +21,7 @@ export interface SystemState {
   zone_name: string;
   uptime_seconds: number;
   backend_connected?: boolean;
+  in_docker?: boolean;
 }
 
 export interface SettingsData {

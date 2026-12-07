@@ -86,6 +86,7 @@ class SafetyRuntime:
         )
 
         self.site_name: str = "Plant 1 — Main Floor"
+        self.in_docker: bool = Path("/.dockerenv").exists()
         self._lock = threading.Lock()
         self._infer_lock = threading.Lock()
         self._capture: LatestFrameCapture | None = None
@@ -125,6 +126,13 @@ class SafetyRuntime:
                 self.cfg.webcam_index = int(webcam_index)
             if video_path is not None:
                 self.cfg.video_path = str(video_path)
+
+            if self.cfg.source == "webcam" and self.in_docker:
+                self._running = True
+                self._state["running"] = True
+                self._state["source"] = "webcam"
+                self._state["camera_error"] = None
+                return self.get_state()
 
             resolved_video = self.cfg.resolve_path(self.cfg.video_path)
             self._capture = LatestFrameCapture(
@@ -311,6 +319,7 @@ class SafetyRuntime:
         state["site_name"] = self.site_name
         state["zone_name"] = self.rules.zone_name
         state["uptime_seconds"] = int(time.monotonic() - self.started_at)
+        state["in_docker"] = self.in_docker
         return state
 
     def get_settings(self) -> dict[str, Any]:
@@ -595,7 +604,7 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
     if ui_dist.exists():
         routes.append(Mount("/", app=StaticFiles(directory=str(ui_dist), html=True), name="ui"))
 
-    return Starlette(
+    app = Starlette(
         routes=routes,
         middleware=[
             Middleware(
@@ -606,3 +615,11 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
             )
         ],
     )
+
+    @app.middleware("http")
+    async def add_pna_header(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+        return response
+
+    return app
