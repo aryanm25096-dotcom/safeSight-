@@ -15,18 +15,18 @@ models:
   fire_filename: "best.pt"
   # "auto" picks Apple Silicon MPS if available, else CPU
   device: "auto"
-  imgsz: 640
-  ppe_conf: 0.35
+  imgsz: 480
+  ppe_conf: 0.30
   fire_conf: 0.40
   # Run fire/smoke model every Nth frame (PPE runs every frame)
   fire_every_n_frames: 4
   # Per-class confidence thresholds (higher for NO-* and fire/smoke to reduce false alarms)
   class_thresholds:
-    Person: 0.35
-    Hardhat: 0.35
-    NO-Hardhat: 0.55
-    Safety Vest: 0.35
-    NO-Safety Vest: 0.55
+    Person: 0.30
+    Hardhat: 0.30
+    NO-Hardhat: 0.50
+    Safety Vest: 0.30
+    NO-Safety Vest: 0.50
     fire: 0.50
     smoke: 0.50
 

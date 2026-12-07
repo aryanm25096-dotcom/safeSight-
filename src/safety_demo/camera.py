@@ -28,12 +28,16 @@ class LatestFrameCapture:
         video_path: str | Path | None = None,
         loop_video: bool = True,
         reconnect_interval: float = 2.0,
+        mirror_webcam: bool = True,
+        max_width: int = 960,
     ) -> None:
         self.source = source
         self.webcam_index = webcam_index
         self.video_path = Path(video_path) if video_path else None
         self.loop_video = loop_video
         self.reconnect_interval = reconnect_interval
+        self.mirror_webcam = mirror_webcam
+        self.max_width = max_width
 
         self._lock = threading.Lock()
         self._latest_frame: np.ndarray | None = None
@@ -91,6 +95,7 @@ class LatestFrameCapture:
             else:
                 self.error_message = f"Camera index {self.webcam_index} not found or in use."
             return None
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.max_width))
         self.error_message = None
         return cap
 
@@ -135,6 +140,16 @@ class LatestFrameCapture:
                     cap.release()
                     cap = None
                     continue
+
+                if self.source == "webcam" and self.mirror_webcam:
+                    frame = cv2.flip(frame, 1)
+                if self.max_width > 0 and frame.shape[1] > self.max_width:
+                    scale = self.max_width / frame.shape[1]
+                    frame = cv2.resize(
+                        frame,
+                        (self.max_width, max(1, int(frame.shape[0] * scale))),
+                        interpolation=cv2.INTER_AREA,
+                    )
 
                 with self._lock:
                     self._latest_frame = frame

@@ -399,7 +399,7 @@ function CameraView({
             autoPlay
             playsInline
             muted
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}
           />
         )
       ) : (
@@ -419,8 +419,9 @@ function CameraView({
       </div>
       <div className="device">
         <i className={running && !effectiveErr ? 'online' : 'offline'} />
-        {state?.fps ? `${state.fps.toFixed(1)} FPS` : '0.0 FPS'} · {deviceLabel}
-        {running && backendConnected && state ? ` · PPE ${state.ppe_ms.toFixed(0)}ms` : ''}
+        {backendConnected
+          ? `${state?.fps ? state.fps.toFixed(1) : '0.0'} FPS · ${deviceLabel}${running && state ? ` · PPE ${state.ppe_ms.toFixed(0)}ms` : ''}`
+          : 'Browser Cam Only (No AI Backend)'}
       </div>
 
       {!running && (
