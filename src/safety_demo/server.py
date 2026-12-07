@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import (
@@ -604,7 +605,13 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
     if ui_dist.exists():
         routes.append(Mount("/", app=StaticFiles(directory=str(ui_dist), html=True), name="ui"))
 
-    app = Starlette(
+    class _PNAMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            response = await call_next(request)
+            response.headers["Access-Control-Allow-Private-Network"] = "true"
+            return response
+
+    return Starlette(
         routes=routes,
         middleware=[
             Middleware(
@@ -612,14 +619,7 @@ def create_app(cfg: AppConfig | None = None) -> Starlette:
                 allow_origins=["*"],
                 allow_methods=["*"],
                 allow_headers=["*"],
-            )
+            ),
+            Middleware(_PNAMiddleware),
         ],
     )
-
-    @app.middleware("http")
-    async def add_pna_header(request: Request, call_next):
-        response = await call_next(request)
-        response.headers["Access-Control-Allow-Private-Network"] = "true"
-        return response
-
-    return app
