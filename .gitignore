@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.pt
+*.onnx
+*.mp4
+*.avi
+*.mov
+data/
+snapshots/
+*.db
+.DS_Store
+node_modules/
+dist/

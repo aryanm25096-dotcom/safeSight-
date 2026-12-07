@@ -1,0 +1,54 @@
+# Factory Safety Demo Configuration
+
+camera_id: "cam-01"
+
+# Primary input: "webcam" or "video"
+source: "webcam"
+webcam_index: 0
+video_path: "data/sample_factory.mp4"
+
+# Model repos on Hugging Face (auto-downloaded & cached on first run)
+models:
+  ppe_repo: "Hansung-Cho/yolov8-ppe-detection"
+  ppe_filename: "best.pt"
+  fire_repo: "rabahdev/fire-smoke-yolov8n"
+  fire_filename: "best.pt"
+  # "auto" picks Apple Silicon MPS if available, else CPU
+  device: "auto"
+  imgsz: 640
+  ppe_conf: 0.35
+  fire_conf: 0.40
+  # Run fire/smoke model every Nth frame (PPE runs every frame)
+  fire_every_n_frames: 4
+  # Per-class confidence thresholds (higher for NO-* and fire/smoke to reduce false alarms)
+  class_thresholds:
+    Person: 0.35
+    Hardhat: 0.35
+    NO-Hardhat: 0.55
+    Safety Vest: 0.35
+    NO-Safety Vest: 0.55
+    fire: 0.50
+    smoke: 0.50
+
+# Tracking & Event Rules
+rules:
+  tracker: "bytetrack.yaml"
+  # Draw all raw detections from both models before filtering/tracking/rules
+  debug_overlay: false
+  # Seconds a violation must persist before logging an event
+  persistence_seconds: 2.0
+  # Demo mode lowers persistence to ~1s for fast stage demos
+  demo_mode: false
+  demo_persistence_seconds: 1.0
+  # Cooldown (seconds) before re-alerting for the same tracked person or fire
+  person_cooldown_seconds: 30.0
+  fire_cooldown_seconds: 20.0
+
+# Storage
+storage:
+  db_path: "data/incidents.db"
+  snapshots_dir: "snapshots"
+
+# Optional Telegram Alerts (requires TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in .env)
+alerts:
+  telegram_enabled: false
