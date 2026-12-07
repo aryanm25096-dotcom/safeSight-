@@ -1,0 +1,19 @@
+services:
+  safesight-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: safesight-backend
+    ports:
+      - "8010:8000"
+    environment:
+      - PORT=8000
+      - HF_HUB_DISABLE_XET=1
+    volumes:
+      - safesight_data:/app/data
+      - safesight_snapshots:/app/snapshots
+    restart: unless-stopped
+
+volumes:
+  safesight_data:
+  safesight_snapshots:

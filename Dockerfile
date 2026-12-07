@@ -10,9 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv
 
 WORKDIR /app
 
@@ -20,10 +19,13 @@ COPY pyproject.toml uv.lock README.md LICENSE_NOTES.md config.yaml ./
 COPY src ./src
 COPY scripts ./scripts
 
-RUN uv sync --frozen --no-dev
-RUN uv run python scripts/prefetch_models.py
+RUN uv pip install --system --no-cache \
+    torch torchvision \
+    --index-url https://download.pytorch.org/whl/cpu \
+    && uv pip install --system --no-cache . \
+    && python scripts/prefetch_models.py
 
 ENV PORT=8000
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run python scripts/run_server.py --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "python scripts/run_server.py --host 0.0.0.0 --port ${PORT:-8000}"]
