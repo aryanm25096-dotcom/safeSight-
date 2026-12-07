@@ -87,7 +87,7 @@ class SafetyRuntime:
 
         self.site_name: str = "Plant 1 — Main Floor"
         self.in_docker: bool = Path("/.dockerenv").exists()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._infer_lock = threading.Lock()
         self._capture: LatestFrameCapture | None = None
         self._worker: threading.Thread | None = None
